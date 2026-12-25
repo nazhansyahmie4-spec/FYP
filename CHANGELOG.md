@@ -1,0 +1,12 @@
+# Changelog
+
+## v1.0.0
+
+The original Arm B code, organised as a repository. The first commit holds the original files unchanged.
+
+- Firmware: a move time of 0 or less is treated as 1 ms. A negative time used to hang the controller.
+  Normal moves are unchanged.
+- `run_chunk.py`: refuses angles that are not whole degrees from 0 to 135, because the firmware would
+  change them and the log would be wrong. Stops at once if the firmware replies `ERR`.
+- `make_chunks.py`: new. It replaces the original command files, which were not kept.
+- Tests: new.

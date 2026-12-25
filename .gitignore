@@ -1,0 +1,9 @@
+__pycache__/
+.pytest_cache/
+.venv/
+# recordings and generated results: too big or easy to remake
+*.mp4
+*.mov
+*.avi
+*.png
+model_results.csv

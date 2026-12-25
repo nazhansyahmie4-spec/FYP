@@ -31,6 +31,7 @@ void writeServo(int i, float deg) {
 }
 
 void moveTo(const float tgt[3], long ms) {
+  if (ms < 1) ms = 1;   // 0 would divide by zero, a negative time would never finish
   float start[3] = {cur[0], cur[1], cur[2]};
   unsigned long t0 = millis();
   while (true) {

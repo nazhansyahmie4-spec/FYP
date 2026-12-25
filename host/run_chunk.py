@@ -10,6 +10,9 @@ Routine
 Output: <chunk>_log.csv with times (s) measured from the Enter press.
 Use the hold window (t_hold_start..t_hold_end) to pick video frames.
 Input CSV columns: seq,label,a1,a2,a3   (label: grid | test | ref)
+Angles must be whole degrees from 0 to 135. The firmware rounds and clamps anything else, so
+the log would not match what the servos did; such files are refused before the arm moves.
+Make chunk files with make_chunks.py.
 """
 import csv
 import sys
@@ -18,10 +21,22 @@ import time
 import serial
 
 MOVE_MS, HOLD_S, HOME_MS, HOME_HOLD_S = 1000, 3.0, 2000, 1.0
+ANGLE_LIMIT = 135  # same as ANGLE_LIMIT in the firmware
 
 port, path = sys.argv[1], sys.argv[2]
 if len(sys.argv) > 3:
     HOME_HOLD_S = float(sys.argv[3])  # seconds to wait at home after each point
+
+rows = list(csv.DictReader(open(path)))
+if not rows:
+    sys.exit(f"{path} has no points.")
+for r in rows:
+    for k in ("a1", "a2", "a3"):
+        v = float(r[k])
+        if v != int(v) or not 0 <= v <= ANGLE_LIMIT:
+            sys.exit(f"Point {r['seq']}: {k} = {r[k]} is not a whole number of degrees "
+                     f"from 0 to {ANGLE_LIMIT}. Nothing was sent to the arm.")
+
 ser = serial.Serial()
 ser.port, ser.baudrate, ser.timeout = port, 115200, 10
 ser.dtr = False  # keep the USB-serial chip from resetting the ESP32
@@ -38,12 +53,13 @@ def send(line):
         reply = ser.readline().decode(errors="replace").strip()
         if reply == "OK":
             return
+        if reply == "ERR":
+            raise RuntimeError(f"ESP32 rejected the command: {line}")
         if reply == "":
             raise RuntimeError(f"No OK from ESP32 (timeout). Received: {seen}")
         seen.append(reply)  # boot text or other lines are ignored
 
 
-rows = list(csv.DictReader(open(path)))
 out = None
 try:
     send("H,1500")
