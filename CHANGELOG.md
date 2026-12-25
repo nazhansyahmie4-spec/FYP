@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.0.0
+## Unreleased (becomes v1.0.0 after a run on the real arm)
 
 The original Arm B code, organised as a repository. The first commit holds the original files unchanged.
 

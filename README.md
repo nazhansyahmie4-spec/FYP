@@ -57,5 +57,5 @@ Then follow [docs/data_collection.md](docs/data_collection.md).
 ## Getting updates
 
 Run `git pull`. Read [CHANGELOG.md](CHANGELOG.md) before collecting more data: if the firmware or the
-hardware changed, old and new recordings may not be comparable. Note the version (`git describe --tags`)
+hardware changed, old and new recordings may not be comparable. Note the version (`git describe --tags --always`)
 with every recording session.
