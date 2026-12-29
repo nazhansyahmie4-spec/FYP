@@ -57,6 +57,18 @@ folder. `platformio.ini` already selects the board and library. In a PlatformIO 
 build, `pio run -t upload` to upload and `pio device monitor` for the Serial Monitor. The same safety
 warning applies.
 
+## Move the servos by hand
+
+```
+python -m pip install pyserial
+python host/control_window.py
+```
+
+This opens a window with a slider for each servo, a speed limit, Home and Stop. Close the Serial Monitor
+first. **Keep clear when you click Connect**, because connecting can reset the board. If the sliders stay
+locked, click Home. Click Home again before you close the window, so the servos don't jump next time.
+Stop holds the servos where they are, still powered. In an emergency, cut the 12 V.
+
 Then follow [docs/data_collection.md](docs/data_collection.md).
 
 ## Getting updates
