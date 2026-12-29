@@ -69,6 +69,16 @@ def test_bad_commands_and_times(firmware, tmp_path):
     assert all(102 <= v <= 409 for _, v in pwm)
 
 
+def test_move_on_chosen_plugs(firmware, tmp_path):
+    replies, pwm = talk(firmware, tmp_path, "M,4,90,0,180,2,20,50", "A,5,5,5,50",
+                        "M,1,0,1,0,2,0,50", "M,16,0,1,0,2,0,50", "M,-1,0,1,0,2,0,50",
+                        "M,1.5,0,1,0,2,0,50", "M,1,2,3,4,5,6", "M,1,2,3,4,5,6,7,8")
+    assert replies == ["OK", "OK"] + ["ERR"] * 6
+    assert dict(pwm) == {4: 307, 0: 409, 1: 113, 2: 113, 3: 113}
+    moves = [v for ch, v in pwm if ch == 2]
+    assert max(moves) == 147 and moves[-1] == 113  # A continues from where M left the servo
+
+
 def test_run_chunk_plays_a_file(firmware, tmp_path):
     import tty
     write_csv(tmp_path / "c.csv", [dict(seq=1, label="ref", a1=20, a2=49, a3=135)])

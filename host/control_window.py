@@ -6,13 +6,18 @@ Needs: pip install pyserial   (tkinter comes with the python.org installer on Wi
 The servos follow the sliders at no more than the chosen speed. The window sends the firmware many
 0.1 s moves instead of one long move, so Stop takes effect at once and a pulled USB cable stops
 the arm. Stop holds the servos where they are, still powered. In an emergency cut the 12 V.
+Each servo's plug on the PCA9685 is chosen in the window and remembered in control_window.json.
+Plugs other than 1, 2 and 3 need the firmware that knows the M command. run_chunk.py always uses
+plugs 1, 2, 3 in that order, whatever is chosen here.
 The first Home after connecting is one 5 s move that Stop cannot interrupt, because the firmware
 cannot say where the servos were left.
 Close every other program that uses the port (Serial Monitor, run_chunk.py) before connecting.
 """
+import json
 import sys
 import threading
 import time
+from pathlib import Path
 
 try:
     import serial
@@ -24,6 +29,8 @@ ANGLE_LIMIT = 135    # same as ANGLE_LIMIT in the firmware
 STEP_MS = 100        # length of one small move
 FIRST_HOME_MS = 5000
 BOOT_S = 2.5         # time for the board to start, in case connecting resets it
+DEFAULT_PLUGS = (1, 2, 3)   # what the firmware homes at boot and the A and H commands use
+SETTINGS = Path(__file__).with_suffix(".json")
 SPEEDS = (5, 60, 15)  # slowest, fastest, default (deg/s)
 
 
@@ -34,9 +41,13 @@ class Rig:
     pos and target are commanded angles in degrees. Nothing on the rig measures them.
     """
 
-    def __init__(self, port):
+    def __init__(self, port, plugs=DEFAULT_PLUGS):
         self.lock = threading.RLock()
-        self.pos, self.target = [0.0] * 3, [0.0] * 3
+        self.plugs = tuple(plugs)
+        self.angle = [0.0] * 16   # commanded angle of each plug
+        self.known = set()        # plugs whose angle above is right
+        self.target = [0.0] * 3
+        self.notice = ""
         self.speed = SPEEDS[2]
         self.state, self.error = "starting", ""
         self.changes = 0          # goes up when target changes other than by set_target
@@ -52,7 +63,21 @@ class Rig:
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
+    @property
+    def pos(self):
+        with self.lock:
+            return [self.angle[p] for p in self.plugs]
+
     # ---- called by the window
+    def set_plugs(self, plugs):
+        """choose the plug of each servo; whatever was moving stops where it is"""
+        with self.lock:
+            if self.state == "homing" or tuple(plugs) == self.plugs:
+                return
+            self.plugs, self.notice = tuple(plugs), ""
+            if self.state in ("ready", "need_home"):
+                self._settle()
+
     def set_target(self, i, deg):
         with self.lock:
             if self.state == "ready":
@@ -76,6 +101,18 @@ class Rig:
         self.ser.close()
 
     # ---- serial thread
+    def _settle(self):
+        """unlock the sliders if the angle of every chosen plug is known"""
+        self._retarget(self.pos)
+        self.state = "ready" if self.known.issuperset(self.plugs) else "need_home"
+
+    def _command(self, angles, ms):
+        if set(self.plugs) == set(DEFAULT_PLUGS):   # works with every firmware version
+            by_plug = dict(zip(self.plugs, angles))
+            return "A,{:.2f},{:.2f},{:.2f},{}".format(*(by_plug[p] for p in DEFAULT_PLUGS), ms)
+        pairs = ",".join(f"{p},{a:.2f}" for p, a in zip(self.plugs, angles))
+        return f"M,{pairs},{ms}"
+
     def _retarget(self, target):
         self.target = target
         self.changes += 1
@@ -94,10 +131,11 @@ class Rig:
             elif "PCA9685 found" in line:
                 self.state = "starting"
             elif line == "READY":        # the board has just started and put the servos at 0
-                self.pos = [0.0] * 3
+                self.angle = [0.0] * 16
+                self.known = set(DEFAULT_PLUGS)
                 self._retarget([0.0] * 3)
                 if self.state != "no_driver":
-                    self.state = "ready"
+                    self._settle()
         return line
 
     def _send(self, line, ms):
@@ -111,6 +149,13 @@ class Rig:
                 return True
             if reply == "READY":         # the board restarted, so the move is gone
                 return False
+            if reply == "ERR" and line[0] == "M":
+                with self.lock:          # firmware from before the M command
+                    self.notice = ("The firmware on the board only knows plugs 1, 2 and 3. Upload "
+                                   "the new firmware to use the others.")
+                    self.plugs = DEFAULT_PLUGS
+                    self._settle()
+                return False
             if reply == "ERR":
                 break
         if self.running:
@@ -123,8 +168,10 @@ class Rig:
                 return None
             most = self.speed * STEP_MS / 1000
             # stored before sending, so that Stop holds the end of the step already under way
-            self.pos = [p + min(max(t - p, -most), most) for p, t in zip(self.pos, self.target)]
-            return "A,{:.2f},{:.2f},{:.2f},{}".format(*self.pos, STEP_MS)
+            new = [p + min(max(t - p, -most), most) for p, t in zip(self.pos, self.target)]
+            for plug, a in zip(self.plugs, new):
+                self.angle[plug] = a
+            return self._command(new, STEP_MS)
 
     def _run(self):
         try:
@@ -133,16 +180,17 @@ class Rig:
                 if step:
                     self._send(step, STEP_MS)
                 elif self.state == "homing":
-                    if self._send(f"H,{FIRST_HOME_MS}", FIRST_HOME_MS):
+                    if self._send(self._command([0.0] * 3, FIRST_HOME_MS), FIRST_HOME_MS):
                         with self.lock:
-                            self.pos = [0.0] * 3
-                            self._retarget([0.0] * 3)
-                            self.state = "ready"
+                            for p in self.plugs:
+                                self.angle[p] = 0.0
+                            self.known.update(self.plugs)
+                            self._settle()
                 else:
                     self._read_line()
                     with self.lock:
                         if self.state == "starting" and time.monotonic() - self.opened > BOOT_S:
-                            self.state = "need_home"
+                            self._settle()
         except (OSError, serial.SerialException) as e:
             with self.lock:
                 self.state, self.error = "lost", str(e)
@@ -151,13 +199,29 @@ class Rig:
 MESSAGES = {
     "off": "Choose the board's port and click Connect. Keep clear: the servos may jump to 0°.",
     "starting": "Connecting...",
-    "need_home": "Connected. Click Home to unlock the sliders. The servos take 5 s to reach 0°.",
+    "need_home": "Keep clear and click Home to unlock the sliders. It takes 5 s. A servo on a plug that "
+                 "has not been used since the board started can jump to 0°.",
     "homing": "Going to 0°. Stop cannot interrupt this move.",
     "ready": "Ready. The servos follow the sliders.",
     "no_driver": "The board cannot find the servo driver (PCA9685). Check its wires and power, "
                  "then press the board's reset button.",
 }
 USB_CHIPS = (0x303A, 0x10C4, 0x1A86, 0x0403)  # Espressif, CP210x, CH34x, FTDI
+
+
+def load_plugs():
+    try:
+        plugs = tuple(json.loads(SETTINGS.read_text())["plugs"])
+        if len(plugs) == len(set(plugs)) == 3 and all(p in range(16) for p in plugs):
+            return plugs
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return DEFAULT_PLUGS
+
+
+def choose(plugs, i, plug):
+    """plugs after giving servo i this plug; a servo that already had it takes the old one"""
+    return tuple(plug if k == i else plugs[i] if p == plug else p for k, p in enumerate(plugs))
 
 
 def main():
@@ -179,6 +243,7 @@ def main():
     root.title("Servo control")
     root.resizable(False, False)
     rig, seen, closing = None, -1, False
+    plugs, notice = load_plugs(), ""
     ports = {}
 
     top = ttk.Frame(root, padding=12)
@@ -195,7 +260,8 @@ def main():
         port_box.set(next(iter(ports), ""))
 
     def connect():
-        nonlocal rig, seen
+        nonlocal rig, seen, notice
+        notice = ""
         if rig:
             if rig.state == "ready":
                 rig.stop()
@@ -206,7 +272,7 @@ def main():
             messagebox.showinfo("No port", "Plug in the board's USB cable, then click Refresh.")
             return
         try:
-            rig = Rig(ports[port_box.get()])
+            rig = Rig(ports[port_box.get()], plugs)
             rig.speed = speed.get()
             seen = -1
         except (OSError, serial.SerialException) as e:
@@ -220,7 +286,7 @@ def main():
 
     mid = ttk.Frame(root, padding=(12, 0))
     mid.grid(sticky="ew")
-    sliders, now_labels = [], []
+    sliders, now_labels, plug_boxes = [], [], []
 
     def slide(i, value):
         if rig:
@@ -229,8 +295,26 @@ def main():
     def nudge(i, by):
         sliders[i].set(sliders[i].get() + by)
 
+    def pick(i):
+        nonlocal plugs, notice
+        plugs, notice = choose(plugs, i, int(plug_boxes[i].get())), ""
+        plug_boxes[i].selection_clear()
+        if rig:
+            rig.set_plugs(plugs)
+        try:
+            SETTINGS.write_text(json.dumps({"plugs": plugs}))
+        except OSError:
+            pass  # only means the choice is not remembered
+
     for i in range(3):
-        ttk.Label(mid, text=f"Servo {i + 1}\nplug {i + 1}").grid(row=i, column=0, padx=(0, 10))
+        name = ttk.Frame(mid)
+        name.grid(row=i, column=0, padx=(0, 10))
+        ttk.Label(name, text=f"Servo {i + 1}").grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(name, text="on plug").grid(row=1, column=0, padx=(0, 4))
+        box = ttk.Combobox(name, state="readonly", width=3, values=list(range(16)))
+        box.grid(row=1, column=1)
+        box.bind("<<ComboboxSelected>>", lambda e, i=i: pick(i))
+        plug_boxes.append(box)
         minus = ttk.Button(mid, text="−1°", width=4, command=lambda i=i: nudge(i, -1))
         minus.grid(row=i, column=1)
         s = tk.Scale(mid, from_=0, to=ANGLE_LIMIT, orient="horizontal", length=380,
@@ -247,7 +331,7 @@ def main():
         if rig:
             rig.speed = float(value)
 
-    ttk.Label(mid, text="Speed\n(°/s)").grid(row=3, column=0, padx=(0, 10))
+    ttk.Label(mid, text="Speed\n(°/s)").grid(row=3, column=0, sticky="w", padx=(0, 10))
     speed = tk.Scale(mid, from_=SPEEDS[0], to=SPEEDS[1], orient="horizontal", length=380,
                      command=set_speed)
     speed.set(SPEEDS[2])
@@ -261,17 +345,19 @@ def main():
     stop_btn = ttk.Button(low, text="Stop (Esc)", command=lambda: rig and rig.stop())
     stop_btn.grid(row=0, column=1, sticky="ew", ipady=8)
     root.bind("<Escape>", lambda e: rig and rig.stop())
-    status = ttk.Label(low, wraplength=560)
+    status = ttk.Label(low, wraplength=660)
     status.grid(row=1, column=0, columnspan=2, sticky="w", pady=(12, 4))
-    ttk.Label(low, wraplength=560, text="Stop holds the servos where they are, still powered. "
+    ttk.Label(low, wraplength=660, text="Stop holds the servos where they are, still powered. "
               "In an emergency, cut the 12 V.").grid(row=2, column=0, columnspan=2, sticky="w")
 
     def update():
-        nonlocal seen
+        nonlocal seen, plugs, notice
         state = "off"
         if rig:
             with rig.lock:
                 state, pos, target, changes = rig.state, rig.pos, list(rig.target), rig.changes
+                if rig.notice:           # the board refused the chosen plugs
+                    plugs, notice = rig.plugs, rig.notice
             if state == "ready" and changes != seen:
                 seen = changes
                 for s, t in zip(sliders, target):
@@ -282,6 +368,9 @@ def main():
         else:
             for lab in now_labels:
                 lab["text"] = ""
+        for box, p in zip(plug_boxes, plugs):
+            box.set(p)
+            box["state"] = "disabled" if state == "homing" or closing else "readonly"
         for s in sliders:
             on = state == "ready" and not closing
             s.config(state="normal" if on else "disabled", fg="black" if on else "gray60")
@@ -292,6 +381,10 @@ def main():
         refresh_btn["state"] = "disabled" if rig else "normal"
         status["text"] = (f"Connection lost. Click Disconnect, then Connect. {rig.error}"
                           if state == "lost" else MESSAGES[state])
+        if state != "lost" and notice:
+            status["text"] = f"{notice} {status['text']}"
+        elif state == "ready" and plugs != DEFAULT_PLUGS:
+            status["text"] += " run_chunk.py still uses plugs 1, 2, 3 in that order."
         if closing and (state != "ready" or not any(pos)):
             rig.close()
             root.destroy()

@@ -8,6 +8,8 @@ The original Arm B code, organised as a repository. The first commit holds the o
   Normal moves are unchanged.
 - `run_chunk.py`: refuses angles that are not whole degrees from 0 to 135, because the firmware would
   change them and the log would be wrong. Stops at once if the firmware replies `ERR`.
-- `control_window.py`: new. Moves the servos by hand with sliders. The firmware is unchanged.
+- `control_window.py`: new. Moves the servos by hand with sliders and lets
+  you choose the plug of each servo.
+- Firmware: new `M` command that moves servos on any chosen plugs. `A` and `H` work as before.
 - `make_chunks.py`: new. It replaces the original command files, which were not kept.
 - Tests: new.
