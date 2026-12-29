@@ -9,7 +9,8 @@ workflow. Do not guess hardware values; ask the user if they are not written the
   the user says the rig is ready. All of these can move the arm, and a reset makes the servos jump to 0°.
 - Keep servo commands within 0 to 135°. `ANGLE_LIMIT` is set in the firmware, `run_chunk.py`,
   `control_window.py` and `make_chunks.py`. Do not raise it without the rig owner's agreement.
-- PCA9685 channels 1, 2 and 3 drive the arm. Channel 0 is unused and must not be driven.
+- PCA9685 channels 1, 2 and 3 drive the arm. Drive another channel only when the user
+  has chosen it in `control_window.py`.
 
 ## Facts that are easy to get wrong
 - Home is **0°, 0°, 0°**, not 90°.

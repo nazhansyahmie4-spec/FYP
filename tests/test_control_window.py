@@ -34,13 +34,13 @@ def board(firmware, tmp_path):  # noqa: F811
                                       env={**os.environ, "PWM_LOG": str(log)}))
         return procs[-1]
 
-    def start(running_already=False):
+    def start(running_already=False, **kw):
         if running_already:
             boot()
             time.sleep(1.5)  # its READY is thrown away when the port is opened
             import termios
             termios.tcflush(slave, termios.TCIFLUSH)
-        rigs.append(control_window.Rig(os.ttyname(slave)))
+        rigs.append(control_window.Rig(os.ttyname(slave), **kw))
         if not running_already:
             boot()
         return rigs[-1]
@@ -150,3 +150,49 @@ def test_missing_servo_driver_blocks_moves(board):
     rig.set_target(0, 10)
     time.sleep(0.3)
     assert rig.state == "no_driver" and rig.target == [0, 0, 0]
+
+
+def test_swapped_default_plugs_need_no_home(board):
+    rig = board()
+    wait(lambda: rig.state == "ready")
+    rig.speed = 60
+    rig.set_target(0, 10)
+    wait(lambda: rig.pos == rig.target)
+    rig.set_plugs((3, 2, 1))
+    assert rig.state == "ready" and rig.pos == rig.target == [0, 0, 10]
+    rig.set_target(0, 20)
+    wait(lambda: rig.pos == rig.target)
+    time.sleep(0.2)
+    last = dict(board.pwm())
+    assert [round(deg(last[p])) for p in (1, 2, 3)] == [10, 0, 20]
+
+
+def test_other_plugs_need_home_and_then_move_alone(board):
+    rig = board(plugs=(1, 2, 4))
+    wait(lambda: rig.state == "need_home")
+    rig.home()
+    wait(lambda: rig.state == "ready")
+    n = len(board.pwm())
+    rig.set_target(2, 15)
+    wait(lambda: rig.pos == rig.target)
+    time.sleep(0.2)
+    moves = board.pwm()[n:]
+    assert {p for p, _ in moves} == {4}
+    assert deg(moves[-1][1]) == pytest.approx(15, abs=0.5)
+
+
+def test_old_firmware_falls_back_to_the_default_plugs(board, monkeypatch):
+    import control_window
+    rig = board()
+    wait(lambda: rig.state == "ready")
+    monkeypatch.setattr(control_window.Rig, "_command", lambda *a: "M,old firmware")
+    rig.set_plugs((1, 2, 4))
+    rig.home()
+    wait(lambda: rig.notice)
+    assert rig.plugs == (1, 2, 3) and rig.state == "ready"
+
+
+def test_choosing_a_used_plug_swaps():
+    from control_window import choose
+    assert choose((1, 2, 3), 0, 3) == (3, 2, 1)
+    assert choose((1, 2, 3), 2, 4) == (1, 2, 4)
