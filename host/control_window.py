@@ -32,6 +32,20 @@ BOOT_S = 2.5         # time for the board to start, in case connecting resets it
 DEFAULT_PLUGS = (1, 2, 3)   # what the firmware homes at boot and the A and H commands use
 SETTINGS = Path(__file__).with_suffix(".json")
 SPEEDS = (5, 60, 15)  # slowest, fastest, default (deg/s)
+THEME = {                # every colour in the window
+    "bg": "#16202b",         # window
+    "field": "#223142",      # buttons, lists and locked slider tracks
+    "hover": "#30455c",
+    "border": "#3d5269",
+    "text": "#e8eef4",
+    "off": "#75879a",        # text of anything disabled
+    "accent": "#2dd4bf",     # slider tracks and the Home button
+    "accent_hover": "#5eead4",
+    "on_accent": "#0b1f1d",  # text on the accent colour
+    "stop": "#d32f3f",
+    "stop_hover": "#b32534",
+    "on_stop": "#ffffff",
+}
 
 
 class Rig:
@@ -224,6 +238,54 @@ def choose(plugs, i, plug):
     return tuple(plug if k == i else plugs[i] if p == plug else p for k, p in enumerate(plugs))
 
 
+def apply_theme(root, ttk):
+    c = THEME
+    root.configure(bg=c["bg"])
+    style = ttk.Style(root)
+    style.theme_use("clam")  # the native Windows and macOS themes ignore button colours
+    style.configure(".", background=c["bg"], foreground=c["text"], bordercolor=c["border"],
+                    lightcolor=c["field"], darkcolor=c["field"], focuscolor=c["accent"])
+
+    def button(name, bg, hover, fg):
+        style.configure(name, background=bg, foreground=fg, lightcolor=bg, darkcolor=bg,
+                        focuscolor=fg)
+        # the first match wins, so disabled comes first
+        fill = [("disabled", c["bg"]), ("active", hover)]
+        style.map(name, background=fill, lightcolor=fill, darkcolor=fill,
+                  foreground=[("disabled", c["off"])])
+
+    button("TButton", c["field"], c["hover"], c["text"])
+    button("Home.TButton", c["accent"], c["accent_hover"], c["on_accent"])
+    button("Stop.TButton", c["stop"], c["stop_hover"], c["on_stop"])
+    style.configure("TCombobox", arrowcolor=c["text"], background=c["field"],
+                    fieldbackground=c["field"], selectbackground=c["field"],
+                    selectforeground=c["text"])
+    style.map("TCombobox",
+              fieldbackground=[("disabled", c["bg"]), ("readonly", c["field"])],
+              background=[("disabled", c["bg"]), ("active", c["hover"])],
+              foreground=[("disabled", c["off"]), ("readonly", c["text"])],
+              selectforeground=[("disabled", c["off"])],
+              selectbackground=[("disabled", c["bg"])],
+              arrowcolor=[("disabled", c["off"])])
+    # the drop-down list and its scroll bar are separate widgets
+    style.configure("TScrollbar", background=c["field"], troughcolor=c["bg"],
+                    arrowcolor=c["text"])
+    style.map("TScrollbar", background=[("active", c["hover"])])
+    root.option_add("*TCombobox*Listbox.background", c["field"])
+    root.option_add("*TCombobox*Listbox.foreground", c["text"])
+    root.option_add("*TCombobox*Listbox.selectBackground", c["accent"])
+    root.option_add("*TCombobox*Listbox.selectForeground", c["on_accent"])
+
+
+def scale_colours(on):
+    """colours of a slider (a tk widget, which the ttk style does not reach)"""
+    c = THEME   # tk paints the handle in the same colour as the area around the track
+    return {"fg": c["text"] if on else c["off"], "bg": c["bg"],
+            "troughcolor": c["accent"] if on else c["field"],
+            "activebackground": c["hover"], "highlightthickness": 1,
+            "highlightbackground": c["bg"], "highlightcolor": c["accent"]}
+
+
 def main():
     try:
         import tkinter as tk
@@ -242,6 +304,7 @@ def main():
     root = tk.Tk()
     root.title("Servo control")
     root.resizable(False, False)
+    apply_theme(root, ttk)
     rig, seen, closing = None, -1, False
     plugs, notice = load_plugs(), ""
     ports = {}
@@ -334,15 +397,18 @@ def main():
     ttk.Label(mid, text="Speed\n(°/s)").grid(row=3, column=0, sticky="w", padx=(0, 10))
     speed = tk.Scale(mid, from_=SPEEDS[0], to=SPEEDS[1], orient="horizontal", length=380,
                      command=set_speed)
+    speed.config(**scale_colours(True))
     speed.set(SPEEDS[2])
     speed.grid(row=3, column=2, padx=6, pady=(4, 10))
 
     low = ttk.Frame(root, padding=12)
     low.grid(sticky="ew")
     low.columnconfigure((0, 1), weight=1)
-    home_btn = ttk.Button(low, text="Home (all to 0°)", command=lambda: rig and rig.home())
+    home_btn = ttk.Button(low, text="Home (all to 0°)", style="Home.TButton",
+                          command=lambda: rig and rig.home())
     home_btn.grid(row=0, column=0, sticky="ew", padx=(0, 6), ipady=8)
-    stop_btn = ttk.Button(low, text="Stop (Esc)", command=lambda: rig and rig.stop())
+    stop_btn = ttk.Button(low, text="Stop (Esc)", style="Stop.TButton",
+                          command=lambda: rig and rig.stop())
     stop_btn.grid(row=0, column=1, sticky="ew", ipady=8)
     root.bind("<Escape>", lambda e: rig and rig.stop())
     status = ttk.Label(low, wraplength=660)
@@ -361,7 +427,7 @@ def main():
             if state == "ready" and changes != seen:
                 seen = changes
                 for s, t in zip(sliders, target):
-                    s.config(state="normal", fg="black")  # a disabled Scale ignores set()
+                    s.config(state="normal", **scale_colours(True))  # a disabled Scale ignores set()
                     s.set(t)
             for lab, p in zip(now_labels, pos):
                 lab["text"] = f"now {p:.0f}°" if state == "ready" else ""
@@ -373,7 +439,7 @@ def main():
             box["state"] = "disabled" if state == "homing" or closing else "readonly"
         for s in sliders:
             on = state == "ready" and not closing
-            s.config(state="normal" if on else "disabled", fg="black" if on else "gray60")
+            s.config(state="normal" if on else "disabled", **scale_colours(on))
         home_btn["state"] = "normal" if state in ("ready", "need_home") else "disabled"
         stop_btn["state"] = "normal" if state == "ready" else "disabled"
         connect_btn["text"] = "Disconnect" if rig else "Connect"
