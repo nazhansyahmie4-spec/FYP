@@ -52,6 +52,11 @@ python host/fit_models.py data/dataset_3d.csv
    and `READY`.
 5. Close the Serial Monitor before running `run_chunk.py`, because only one program can use the port.
 
+**PlatformIO instead of the Arduino IDE:** install the PlatformIO IDE extension in VS Code and open this
+folder. `platformio.ini` already selects the board and library. In a PlatformIO terminal, use `pio run` to
+build, `pio run -t upload` to upload and `pio device monitor` for the Serial Monitor. The same safety
+warning applies.
+
 Then follow [docs/data_collection.md](docs/data_collection.md).
 
 ## Getting updates

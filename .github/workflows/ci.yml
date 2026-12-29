@@ -24,3 +24,12 @@ jobs:
           arduino-cli core install esp32:esp32
           arduino-cli lib install "Adafruit PWM Servo Driver Library"
       - run: arduino-cli compile --fqbn esp32:esp32:esp32s3 --warnings default firmware/esp32_servo_player
+  platformio:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install platformio
+      - run: pio run
