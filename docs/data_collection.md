@@ -11,6 +11,9 @@ This writes three files of 50 points, about 6 minutes each. Use `--help` to chan
 of points or the reference point. To write your own, use the columns `seq,label,a1,a2,a3`, where `label` is
 `grid`, `test` or `ref`.
 
+To try out the arm first, `python RIG/host/random_chunk.py` writes `random1.csv` with 10 random points
+between 10 and 30°. Use `--points` and `--max` to change that. It has no reference points.
+
 ## 2. Set up the camera
 - Fix the camera on a tripod, square to the arm. Front and side views must be 90° apart.
 - The tip needs a red marker. Keep other red objects, such as wires, out of its travel area.
