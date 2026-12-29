@@ -111,6 +111,30 @@ def test_make_chunks(tmp_path):
     assert run("make_chunks.py", cwd=tmp_path).returncode != 0  # never overwrites
 
 
+# --------------------------------------------------------- random_chunk ----
+def test_random_chunk(tmp_path):
+    assert run("random_chunk.py", "--seed", 7, cwd=tmp_path).returncode == 0
+    assert run("random_chunk.py", "--seed", 7, "--chunks", 2, cwd=tmp_path).returncode == 0
+    one, two, three = [read_csv(tmp_path / f"random{i}.csv") for i in (1, 2, 3)]
+    assert one == two != three  # same seed, same first chunk; nothing overwritten
+    assert list(one[0]) == ["seq", "label", "a1", "a2", "a3"]
+    assert [r["seq"] for r in one] == [str(i) for i in range(1, 11)]
+    assert all(10 <= int(r[k]) <= 30 for r in one + three for k in ("a1", "a2", "a3"))
+
+
+def test_random_chunk_never_reuses_the_name_of_a_log(tmp_path):
+    (tmp_path / "random1_log.csv").write_text("an earlier run")
+    assert run("random_chunk.py", cwd=tmp_path).returncode == 0
+    assert [p.name for p in tmp_path.glob("random?.csv")] == ["random2.csv"]
+
+
+@pytest.mark.parametrize("args", [("--max", 136), ("--min", -1), ("--min", 40), ("--points", 0),
+                                  ("--min", 10, "--max", 10, "--points", 2)])
+def test_random_chunk_refuses_bad_options(tmp_path, args):
+    assert run("random_chunk.py", *args, cwd=tmp_path).returncode != 0
+    assert not list(tmp_path.iterdir())
+
+
 # ----------------------------------------------- video -> points -> 3D ----
 PPM, FPS, REST = 2.0, 30, (160, 150)
 POINTS = [("ref", (78, 78, 91), (20, -25, 10)), ("grid", (135, 20, 47), (45, 5, 15)),

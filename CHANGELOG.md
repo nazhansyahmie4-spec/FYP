@@ -9,4 +9,5 @@ The original Arm B code, organised as a repository. The first commit holds the o
 - `run_chunk.py`: refuses angles that are not whole degrees from 0 to 135, because the firmware would
   change them and the log would be wrong. Stops at once if the firmware replies `ERR`.
 - `make_chunks.py`: new. It replaces the original command files, which were not kept.
+- `random_chunk.py`: new. Writes chunks of random points, small angles by default, for trying out the rig.
 - Tests: new.
